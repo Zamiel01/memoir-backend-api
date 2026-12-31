@@ -1,11 +1,11 @@
 # Memoir Search Backend API
 
-FastAPI service that powers semantic mood/moment search for the [Memoir](https://github.com/) event platform. Users can search events by natural language (e.g. `"bride dancing"`, `"cutting of the cake"`) and get back matching photos ranked by semantic similarity.
+FastAPI service that powers semantic mood/moment search for the Memoir event platform. Users can search events by natural language (e.g. `"bride dancing"`, `"cutting of the cake"`) and get back matching media items ranked by semantic similarity.
 
 ## Stack
 
 - **FastAPI** — web framework
-- **CLIP (ViT-B/32)** via [sentence-transformers](https://sentence-transformers.com/) — produces 512-dim vectors for both text and images in a shared space, enabling cross-modal search
+- **FastEmbed (ONNX Runtime)** — `BAAI/bge-small-en-v1.5` produces 384-dim semantic vectors for text, enabling semantic search on captions and tags (~45 MB model download, no PyTorch, no CUDA)
 - **JSON file** — local vector store (`vectors.json`)
 
 ## File layout
@@ -13,10 +13,10 @@ FastAPI service that powers semantic mood/moment search for the [Memoir](https:/
 ```
 memoir-backend-api/
 ├── main.py            # FastAPI app + endpoints
-├── embedder.py        # UniversalEmbedder wrapper (text + image)
+├── embedder.py        # UniversalEmbedder wrapper (FastEmbed text)
 ├── store.py           # JSON vector store + cosine similarity
 ├── models.py          # Pydantic request/response schemas
-├── download_models.py # Pre-download CLIP model
+├── download_models.py # Pre-download FastEmbed model
 ├── requirements.txt   # Python dependencies
 ├── vectors.json       # created at runtime (vector store)
 └── README.md
@@ -27,12 +27,13 @@ memoir-backend-api/
 ```bash
 # 1. Create venv (optional but recommended)
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1   # Windows PowerShell
+source .venv/bin/activate   # Linux/macOS
+# .\.venv\Scripts\Activate.ps1   # Windows PowerShell
 
 # 2. Install dependencies
 pip install -r requirements.txt
 
-# 3. Pre-download the CLIP model (~180 MB)
+# 3. Pre-download the FastEmbed model (~45 MB)
 python download_models.py
 
 # 4. Start the server
@@ -43,7 +44,7 @@ The API is now at `http://localhost:8000`.
 
 ## AWS EC2 deployment
 
-1. Launch an EC2 instance (Ubuntu or Windows) and note its **public IP**.
+1. Launch an EC2 instance (Ubuntu) and note its **public IP**.
 2. In the EC2 Security Group, add an inbound rule:
    - Type: Custom TCP
    - Port range: `8000`
@@ -89,7 +90,7 @@ Semantic search.
 ```
 
 ### `POST /index`
-Index media items for an event.
+Index media items for an event. The caption and tags are combined and embedded semantically.
 
 **Request:**
 ```json
@@ -98,9 +99,8 @@ Index media items for an event.
   "media_items": [
     {
       "id": "media-123",
-      "image_path": "/path/to/photo.jpg",
       "caption": "Bride on the dance floor",
-      "tags": ["dance", "reception"],
+      "tags": ["dance", "reception", "bride"],
       "taken_at": 1735689600
     }
   ]
@@ -115,7 +115,7 @@ Index media items for an event.
 ### `GET /stats`
 Store statistics:
 ```json
-{ "total_vectors": 42, "embedding_dimension": 512, "model": "clip-ViT-B-32" }
+{ "total_vectors": 42, "embedding_dimension": 384, "model": "BAAI/bge-small-en-v1.5" }
 ```
 
 ### `DELETE /index/{event_id}`
@@ -124,6 +124,6 @@ Remove all embeddings for an event.
 ## Notes
 
 - `vectors.json` persists embeddings between restarts. Delete it to reset the index.
-- Text and images share the same embedding space, so `"cutting of the cake"` will match photos of cake cutting.
+- Search is semantic on caption + tags text, so `"bride dancing"` will match items tagged with `bride`, `dance`, `reception`, etc. — even if the exact words differ.
 - CORS is set to `allow_origins=["*"]` — restrict this to your frontend domain/IP before production use.
-- If you later switch to MediaPipe's Universal Embedder (.litertlm bundle), replace `embedder.py` — the store and API stay the same.
+- If you later switch back to CLIP/MediaPipe, replace `embedder.py` — the store and API stay the same.

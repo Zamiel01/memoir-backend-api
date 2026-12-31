@@ -1,7 +1,7 @@
 """Memoir Search Backend API — FastAPI service.
 
-Exposes a semantic search endpoint backed by CLIP embeddings and a local
-JSON vector store. Run on AWS EC2 and reach via public IP:
+Exposes a semantic search endpoint backed by FastEmbed (ONNX) embeddings
+and a local JSON vector store. Run on AWS EC2 and reach via public IP:
 
     uvicorn main:app --host 0.0.0.0 --port 8000
 
@@ -51,7 +51,7 @@ app.add_middleware(
 # Global singletons
 # ---------------------------------------------------------------------------
 
-embedder = UniversalEmbedder(model_name="clip-ViT-B-32")
+embedder = UniversalEmbedder()
 store = VectorStore()
 
 
@@ -108,19 +108,22 @@ def search(req: SearchRequest) -> SearchResponse:
 def index(req: IndexRequest) -> IndexResponse:
     """Index media items for an event.
 
-    Each media item must include: id, caption, tags, taken_at, and image_path
-    (local path or URL). The image is embedded via CLIP and stored.
+    Each media item must include: id, caption, tags, taken_at. The caption
+    and tags are combined into text and embedded via FastEmbed (BGE small),
+    producing semantic vectors for search.
     """
     items: list[dict] = []
     skipped = 0
 
     for item in req.media_items:
-        image_path = item.get("image_path") or item.get("image_url") or item.get("src")
-        if not image_path:
+        caption = item.get("caption") or ""
+        tags = item.get("tags") or []
+        text_content = f"{caption} {' '.join(tags)}".strip()
+        if not text_content:
             skipped += 1
             continue
         try:
-            embedding = embedder.embed_image(image_path)
+            embedding = embedder.embed_text(text_content)
             items.append(
                 {
                     "event_id": req.event_id,
